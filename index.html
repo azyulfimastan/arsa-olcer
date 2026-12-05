@@ -30,7 +30,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
   <label>kalınlık <select id="lw"><option value="1">1 (çok ince)</option><option value="2" selected>2 (ince)</option><option value="3">3 (orta)</option><option value="4.5">4 (kalın)</option><option value="7">5 (çok kalın)</option></select></label>
   <button id="bStamp">➕ Yeni çizgi (Enter)</button>
   <button data-t="poly">Alan (elle köşe)</button>
-  <button id="bUndo">↩ Geri</button>
+  <button id="bUndo">↩ Geri (Ctrl+Z)</button>
   <button id="bClear">🗑 Temizle</button>
 </div>
 <div id="info">Resmi yapıştır (Ctrl+V), sürükle-bırak yap ya da “Resim aç”.</div>
@@ -47,10 +47,16 @@ $('lw').onchange=()=>{try{localStorage.setItem('arsaLW',$('lw').value)}catch(e){
 function resize(){const d=devicePixelRatio||1;cv.width=wrap.clientWidth*d;cv.height=wrap.clientHeight*d;draw()}
 addEventListener('resize',resize);
 
+let hist=[],redoS=[];
+const snap=()=>JSON.stringify({lines,sel,poly,closed});
+function pushHist(){hist.push(snap());if(hist.length>100)hist.shift();redoS=[]}
+function restore(j){const o=JSON.parse(j);lines=o.lines;sel=Math.min(o.sel,lines.length-1);poly=o.poly;closed=o.closed;syncUI();draw()}
+function undo(){if(tool==='cal'&&cal.length){cal.pop();draw();return}if(!hist.length){info('Geri alınacak adım yok.');return}redoS.push(snap());restore(hist.pop())}
+function redo(){if(!redoS.length)return;hist.push(snap());restore(redoS.pop())}
 function centerPt(){return{x:(wrap.clientWidth/2-V.x)/V.s,y:(wrap.clientHeight/2-V.y)/V.s}}
 const lenPx=l=>hyp(l.x2-l.x1,l.y2-l.y1), angOf=l=>Math.atan2(l.y2-l.y1,l.x2-l.x1);
 function syncUI(){const l=lines[sel];if(!l||!ppm)return;$('rulM').value=(lenPx(l)/ppm).toFixed(2);$('ang').value=Math.round(((angOf(l)*180/Math.PI)%360+360)%360*10)/10}
-function addLine(){if(!ppm)return;const L=(parseFloat($('rulM').value)||20)*ppm,c=centerPt(),a=lines[sel]?angOf(lines[sel]):0,off=(lines.length%6)*26/V.s;
+function addLine(){if(!ppm)return;pushHist();const L=(parseFloat($('rulM').value)||20)*ppm,c=centerPt(),a=lines[sel]?angOf(lines[sel]):0,off=(lines.length%6)*26/V.s;
   const cx=c.x-Math.sin(a)*off,cy=c.y+Math.cos(a)*off;
   lines.push({x1:cx-L/2*Math.cos(a),y1:cy-L/2*Math.sin(a),x2:cx+L/2*Math.cos(a),y2:cy+L/2*Math.sin(a)});
   sel=lines.length-1;if(tool!=='ruler')setTool('ruler');syncUI();draw()}
@@ -62,7 +68,7 @@ function setTool(t){tool=t;document.querySelectorAll('[data-t]').forEach(b=>b.cl
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>setTool(b.dataset.t));
 
 function loadImg(src){const i=new Image();i.onload=()=>{img=i;$('hint').style.display='none';
-  cal=[];poly=[];closed=false;lines=[];sel=-1;ppm=0;
+  cal=[];poly=[];closed=false;lines=[];sel=-1;ppm=0;hist=[];redoS=[];
   const w=wrap.clientWidth,h=wrap.clientHeight;V.s=Math.min(w/i.width,h/i.height);V.x=(w-i.width*V.s)/2;V.y=(h-i.height*V.s)/2;
   if(autoCal())return;setTool('cal');info('Otomatik bulamadım. Ölçek: haritadaki ölçek çubuğunun SOL ucuna, sonra SAĞ ucuna tıkla.')};i.src=src}
 $('bOpen').onclick=()=>$('file').click();
@@ -116,7 +122,7 @@ cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);const p=
     else drag.mode='pan'}
 });
 cv.addEventListener('pointermove',e=>{const p=pt(e);mouse=p;
-  if(drag){const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;if(hyp(dx,dy)>4)drag.moved=true;
+  if(drag){const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;if(hyp(dx,dy)>4){drag.moved=true;if(!drag.hist&&(drag.mode==='end'||drag.mode==='move')){pushHist();drag.hist=true}}
     if(drag.mode==='pan'){V.x=drag.vx+dx;V.y=drag.vy+dy}
     else if(drag.mode==='end'){const g=drag.g,q=snapPt(p,(j,e2)=>g.some(k=>k[0]===j&&k[1]===e2));g.forEach(k=>setEnd(k[0],k[1],q));syncUI()}
     else if(drag.mode==='move'){const o=drag.o,mx=p.x-drag.p0.x,my=p.y-drag.p0.y,i=drag.i,skip=j=>j===i;
@@ -136,18 +142,22 @@ function click(p){
       if(d<2){cal=[];return}ppm=d/m;lines=[];sel=-1;setTool('ruler');info('Ölçek hazır ✔')}
     else info('Şimdi çubuğun SAĞ ucuna tıkla.')}
   else if(tool==='poly'){
+    pushHist();
     if(closed){poly=[];closed=false}
     if(!ppm){info('Önce ölçek ayarla.');return}
     if(poly.length>=3&&hyp(p.x-poly[0].x,p.y-poly[0].y)<14/V.s)closed=true;else poly.push(p)}
 }
-$('ang').oninput=()=>{const l=lines[sel];if(l){const L=lenPx(l),a=(parseFloat($('ang').value)||0)*Math.PI/180;l.x2=l.x1+L*Math.cos(a);l.y2=l.y1+L*Math.sin(a);draw()}};
-$('rulM').oninput=()=>{const l=lines[sel];if(l&&ppm){const L=Math.max((parseFloat($('rulM').value)||1)*ppm,3),a=angOf(l);l.x2=l.x1+L*Math.cos(a);l.y2=l.y1+L*Math.sin(a);draw()}};
+let lastInp=0;const inpHist=()=>{const t=Date.now();if(t-lastInp>1000)pushHist();lastInp=t};
+$('ang').oninput=()=>{const l=lines[sel];if(l){inpHist();const L=lenPx(l),a=(parseFloat($('ang').value)||0)*Math.PI/180;l.x2=l.x1+L*Math.cos(a);l.y2=l.y1+L*Math.sin(a);draw()}};
+$('rulM').oninput=()=>{const l=lines[sel];if(l&&ppm){inpHist();const L=Math.max((parseFloat($('rulM').value)||1)*ppm,3),a=angOf(l);l.x2=l.x1+L*Math.cos(a);l.y2=l.y1+L*Math.sin(a);draw()}};
 $('bStamp').onclick=addLine;
-$('bUndo').onclick=()=>{if(tool==='poly'){closed?closed=false:poly.pop()}else if(tool==='cal')cal.pop();else if(lines.length){lines.pop();sel=lines.length-1;syncUI()}draw()};
-$('bClear').onclick=()=>{poly=[];closed=false;lines=[];sel=-1;cal=[];draw()};
+$('bUndo').onclick=undo;
+$('bClear').onclick=()=>{pushHist();poly=[];closed=false;lines=[];sel=-1;cal=[];draw()};
 addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return}
   if(e.key==='Enter')addLine();
-  else if((e.key==='Delete'||e.key==='Backspace')&&lines[sel]){lines.splice(sel,1);sel=lines.length-1;syncUI();draw()}
+  else if((e.key==='Delete'||e.key==='Backspace')&&lines[sel]){pushHist();lines.splice(sel,1);sel=lines.length-1;syncUI();draw()}
   else if(lines[sel]&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){const l=lines[sel],L=lenPx(l),a=angOf(l)+(e.key==='ArrowRight'?1:-1)*Math.PI/180*(e.shiftKey?5:1);l.x2=l.x1+L*Math.cos(a);l.y2=l.y1+L*Math.sin(a);syncUI();draw()}});
 
 function txt(s,x,y,col,k){const f=(13*(k||1))/V.s;ctx.font=`bold ${f}px system-ui`;ctx.lineWidth=3/V.s;ctx.lineJoin='round';ctx.strokeStyle='#000';ctx.fillStyle=col||'#fff';ctx.strokeText(s,x,y);ctx.fillText(s,x,y)}
