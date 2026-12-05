@@ -40,7 +40,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
 const $=id=>document.getElementById(id), cv=$('cv'), ctx=cv.getContext('2d'), wrap=$('wrap');
 let img=null, V={s:1,x:0,y:0}, tool='pan', ppm=0;
 let cal=[], poly=[], closed=false, lines=[], sel=-1, drag=null, mouse=null;
-const hyp=Math.hypot, SN=16, EPS=0.3, LW=()=>parseFloat($('lw').value)||2;
+const hyp=Math.hypot, SN=16, EPS=0.3, SIGN=1, LW=()=>parseFloat($('lw').value)||2;
 try{const v=localStorage.getItem('arsaLW');if(v)$('lw').value=v}catch(e){}
 $('lw').onchange=()=>{try{localStorage.setItem('arsaLW',$('lw').value)}catch(e){}draw()};
 
@@ -97,8 +97,12 @@ $('bAuto').onclick=()=>{if(!autoCal())info('Ölçek çubuğunu bulamadım — �
 
 function pt(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left-V.x)/V.s,y:(e.clientY-r.top-V.y)/V.s}}
 function info(t){$('info').innerHTML=t}
-function snapPt(p,skip){let best=null,bd=SN/V.s;
+function snapPt(p,skip,skipLine){let best=null,bd=SN/V.s;
   lines.forEach((l,j)=>[[l.x1,l.y1,1],[l.x2,l.y2,2]].forEach(q=>{if(skip&&skip(j,q[2]))return;const d=hyp(q[0]-p.x,q[1]-p.y);if(d<bd){bd=d;best={x:q[0],y:q[1]}}}));
+  if(best)return best;bd=SN/V.s;
+  lines.forEach((l,j)=>{if(skipLine&&skipLine(j))return;const dx=l.x2-l.x1,dy=l.y2-l.y1,L2=dx*dx+dy*dy;if(L2<1e-9)return;
+    const t=((p.x-l.x1)*dx+(p.y-l.y1)*dy)/L2;if(t<=0.001||t>=0.999)return;
+    const qx=l.x1+t*dx,qy=l.y1+t*dy,d=hyp(p.x-qx,p.y-qy);if(d<bd){bd=d;best={x:qx,y:qy}}});
   return best||p}
 function segDist(p,l){const dx=l.x2-l.x1,dy=l.y2-l.y1,t=Math.max(0,Math.min(1,((p.x-l.x1)*dx+(p.y-l.y1)*dy)/(dx*dx+dy*dy||1)));return hyp(p.x-l.x1-t*dx,p.y-l.y1-t*dy)}
 function hit(p){let best=null,bd=22/V.s;
@@ -124,10 +128,10 @@ cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);const p=
 cv.addEventListener('pointermove',e=>{const p=pt(e);mouse=p;
   if(drag){const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;if(hyp(dx,dy)>4){drag.moved=true;if(!drag.hist&&(drag.mode==='end'||drag.mode==='move')){pushHist();drag.hist=true}}
     if(drag.mode==='pan'){V.x=drag.vx+dx;V.y=drag.vy+dy}
-    else if(drag.mode==='end'){const g=drag.g,q=snapPt(p,(j,e2)=>g.some(k=>k[0]===j&&k[1]===e2));g.forEach(k=>setEnd(k[0],k[1],q));syncUI()}
+    else if(drag.mode==='end'){const g=drag.g,q=snapPt(p,(j,e2)=>g.some(k=>k[0]===j&&k[1]===e2),j=>g.some(k=>k[0]===j));g.forEach(k=>setEnd(k[0],k[1],q));syncUI()}
     else if(drag.mode==='move'){const o=drag.o,mx=p.x-drag.p0.x,my=p.y-drag.p0.y,i=drag.i,skip=j=>j===i;
       let a1={x:o.x1+mx,y:o.y1+my},a2={x:o.x2+mx,y:o.y2+my};
-      const s1=snapPt(a1,skip),s2=snapPt(a2,skip),m1=hyp(s1.x-a1.x,s1.y-a1.y),m2=hyp(s2.x-a2.x,s2.y-a2.y);
+      const s1=snapPt(a1,skip,skip),s2=snapPt(a2,skip,skip),m1=hyp(s1.x-a1.x,s1.y-a1.y),m2=hyp(s2.x-a2.x,s2.y-a2.y);
       let sx=0,sy=0;if(m1>0&&(m2===0||m1<=m2)){sx=s1.x-a1.x;sy=s1.y-a1.y}else if(m2>0){sx=s2.x-a2.x;sy=s2.y-a2.y}
       const l=lines[i];l.x1=a1.x+sx;l.y1=a1.y+sy;l.x2=a2.x+sx;l.y2=a2.y+sy;syncUI()}}
   draw()});
@@ -165,10 +169,25 @@ function dot(p,c,r=5){ctx.beginPath();ctx.arc(p.x,p.y,r/V.s,0,7);ctx.fillStyle=c
 const nrm=a=>{while(a>Math.PI)a-=2*Math.PI;while(a<=-Math.PI)a+=2*Math.PI;return a};
 
 function graph(){
-  const segs=lines.map(s=>[s.x1,s.y1,s.x2,s.y2]);
-  const nodes=[];const id=(x,y)=>{for(let i=0;i<nodes.length;i++)if(hyp(nodes[i].x-x,nodes[i].y-y)<EPS)return i;nodes.push({x,y,adj:[]});return nodes.length-1};
-  segs.forEach(s=>{const a=id(s[0],s[1]),b=id(s[2],s[3]);if(a===b)return;nodes[a].adj.push(b);nodes[b].adj.push(a)});
-  return nodes}
+  const segs=lines.map(l=>[l.x1,l.y1,l.x2,l.y2]),cuts=segs.map(()=>[0,1]);
+  const par=(s,x,y)=>{const dx=s[2]-s[0],dy=s[3]-s[1],L2=dx*dx+dy*dy||1;return((x-s[0])*dx+(y-s[1])*dy)/L2};
+  for(let i=0;i<segs.length;i++)for(let j=0;j<segs.length;j++){if(i===j)continue;const A=segs[i],B=segs[j];
+    [[B[0],B[1]],[B[2],B[3]]].forEach(q=>{const t=par(A,q[0],q[1]);if(t>1e-6&&t<1-1e-6){const px=A[0]+t*(A[2]-A[0]),py=A[1]+t*(A[3]-A[1]);if(hyp(px-q[0],py-q[1])<EPS)cuts[i].push(t)}});
+    if(i<j){const d=(A[2]-A[0])*(B[3]-B[1])-(A[3]-A[1])*(B[2]-B[0]);if(Math.abs(d)>1e-9){
+      const t=((B[0]-A[0])*(B[3]-B[1])-(B[1]-A[1])*(B[2]-B[0]))/d,u=((B[0]-A[0])*(A[3]-A[1])-(B[1]-A[1])*(A[2]-A[0]))/d;
+      if(t>1e-6&&t<1-1e-6&&u>1e-6&&u<1-1e-6){cuts[i].push(t);cuts[j].push(u)}}}}
+  const nodes=[],edges=new Set();
+  const id=(x,y)=>{for(let i=0;i<nodes.length;i++)if(hyp(nodes[i].x-x,nodes[i].y-y)<EPS)return i;nodes.push({x,y,adj:[]});return nodes.length-1};
+  segs.forEach((s2,i)=>{const ts=[...new Set(cuts[i].map(t=>Math.round(t*1e9)/1e9))].sort((a,b)=>a-b);
+    for(let k=0;k+1<ts.length;k++){const a=id(s2[0]+ts[k]*(s2[2]-s2[0]),s2[1]+ts[k]*(s2[3]-s2[1])),b=id(s2[0]+ts[k+1]*(s2[2]-s2[0]),s2[1]+ts[k+1]*(s2[3]-s2[1]));
+      if(a===b)continue;const key=Math.min(a,b)+'_'+Math.max(a,b);if(edges.has(key))continue;edges.add(key);nodes[a].adj.push(b);nodes[b].adj.push(a)}});
+  nodes.forEach(n=>n.adj.sort((a,b)=>Math.atan2(nodes[a].y-n.y,nodes[a].x-n.x)-Math.atan2(nodes[b].y-n.y,nodes[b].x-n.x)));
+  const vis=new Set(),faces=[];
+  nodes.forEach((n,u)=>n.adj.forEach(v0=>{if(vis.has(u+'>'+v0))return;const f=[];let a=u,b=v0,guard=0;
+    while(!vis.has(a+'>'+b)&&guard++<5000){vis.add(a+'>'+b);f.push(a);const nb=nodes[b].adj,idx=nb.indexOf(a),c=nb[(idx-1+nb.length)%nb.length];a=b;b=c}
+    let A=0,cx=0,cy=0;for(let t=0;t<f.length;t++){const p=nodes[f[t]],q=nodes[f[(t+1)%f.length]],cr=p.x*q.y-q.x*p.y;A+=cr;cx+=(p.x+q.x)*cr;cy+=(p.y+q.y)*cr}
+    A/=2;if(f.length>=3&&A>1)faces.push({f,A:Math.abs(A),cx:cx/(6*A),cy:cy/(6*A)})}));
+  return{nodes,faces}}
 
 function drawAngle(n,u,v,reflex){
   const lu=hyp(u.x,u.y),lv=hyp(v.x,v.y);if(lu<1e-6||lv<1e-6)return;
@@ -191,22 +210,18 @@ function draw(){const d=devicePixelRatio||1;ctx.setTransform(1,0,0,1,0,0);ctx.cl
       if(m<=60)for(let k=0;k<=m;k++){const q=k*ppm,tx=l.x1+q*c,ty=l.y1+q*s2;ctx.beginPath();ctx.moveTo(tx-s2*2.4/V.s,ty+c*2.4/V.s);ctx.lineTo(tx+s2*2.4/V.s,ty-c*2.4/V.s);ctx.stroke()}}
     if(ppm)txt((lenPx(l)/ppm).toFixed(1)+' m',(l.x1+l.x2)/2-Math.sin(angOf(l))*16/V.s,(l.y1+l.y2)/2+Math.cos(angOf(l))*16/V.s,'#ffee58')});
   lines.forEach(l=>{dot({x:l.x1,y:l.y1},'#fff',5);dot({x:l.x2,y:l.y2},'#fff',5)});
-  // açılar + çokgen alanı
-  const nodes=graph(),seen=nodes.map(()=>false),areas=[];
-  nodes.forEach((n,i)=>{if(seen[i])return;const comp=[],q=[i];seen[i]=true;
-    while(q.length){const k=q.pop();comp.push(k);nodes[k].adj.forEach(j=>{if(!seen[j]){seen[j]=true;q.push(j)}})}
-    const isClosed=comp.length>=3&&comp.every(k=>nodes[k].adj.length===2);
-    if(isClosed){const P=[];let prev=-1,cur=comp[0];
-      for(let t=0;t<comp.length;t++){P.push(cur);const a=nodes[cur].adj;const nx=a[0]!==prev?a[0]:a[1];prev=cur;cur=nx}
-      let A=0,cx=0,cy=0;for(let t=0;t<P.length;t++){const a=nodes[P[t]],b=nodes[P[(t+1)%P.length]],cr=a.x*b.y-b.x*a.y;A+=cr;cx+=(a.x+b.x)*cr;cy+=(a.y+b.y)*cr}
-      A/=2;const sign=A>0?1:-1;
-      for(let t=0;t<P.length;t++){const a=nodes[P[(t+P.length-1)%P.length]],b=nodes[P[t]],c=nodes[P[(t+1)%P.length]];
-        const cr=(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
-        drawAngle(b,{x:a.x-b.x,y:a.y-b.y},{x:c.x-b.x,y:c.y-b.y},cr*sign<0)}
-      const area=Math.abs(A)/(ppm*ppm);
-      if(Math.abs(A)>1e-6){cx/=6*A;cy/=6*A;areas.push(area);
-        ctx.textAlign='center';txt(area.toFixed(1)+' m²',cx,cy-4/V.s,'#b9f6ca',1.6);txt((area/1000).toFixed(3)+' dönüm',cx,cy+22/V.s,'#b9f6ca',1.1);ctx.textAlign='start'}}
-    else comp.forEach(k=>{const n2=nodes[k];if(n2.adj.length===2){const a=nodes[n2.adj[0]],b=nodes[n2.adj[1]];drawAngle(n2,{x:a.x-n2.x,y:a.y-n2.y},{x:b.x-n2.x,y:b.y-n2.y},false)}})});
+  // kapalı bölgeler: alan + açılar
+  const G=graph(),nodes=G.nodes,areas=[],inFace=new Set();
+  G.faces.forEach(F=>{const P=F.f;P.forEach(k=>inFace.add(k));
+    ctx.fillStyle='rgba(185,246,202,.13)';ctx.beginPath();P.forEach((k,t)=>t?ctx.lineTo(nodes[k].x,nodes[k].y):ctx.moveTo(nodes[k].x,nodes[k].y));ctx.closePath();ctx.fill();
+    for(let t=0;t<P.length;t++){const a=nodes[P[(t+P.length-1)%P.length]],b=nodes[P[t]],c=nodes[P[(t+1)%P.length]];
+      const cr=(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
+      const u={x:a.x-b.x,y:a.y-b.y},v={x:c.x-b.x,y:c.y-b.y},lu=hyp(u.x,u.y),lv=hyp(v.x,v.y);if(lu<1e-6||lv<1e-6)continue;
+      const ang=Math.acos(Math.max(-1,Math.min(1,(u.x*v.x+u.y*v.y)/(lu*lv))))*180/Math.PI;if(ang>177)continue;
+      drawAngle(b,u,v,cr*SIGN<0)}
+    const area=F.A/(ppm*ppm);areas.push(area);
+    ctx.textAlign='center';txt(area.toFixed(1)+' m\u00b2',F.cx,F.cy+5/V.s,'#b9f6ca',1.4);ctx.textAlign='start'});
+  nodes.forEach((n2,k)=>{if(!inFace.has(k)&&n2.adj.length===2){const a=nodes[n2.adj[0]],b=nodes[n2.adj[1]];drawAngle(n2,{x:a.x-n2.x,y:a.y-n2.y},{x:b.x-n2.x,y:b.y-n2.y},false)}});
   // elle çokgen
   let area=0;
   if(poly.length){ctx.strokeStyle='#76ff03';ctx.lineWidth=lw;ctx.fillStyle='rgba(118,255,3,.18)';ctx.beginPath();ctx.moveTo(poly[0].x,poly[0].y);
@@ -221,7 +236,8 @@ function draw(){const d=devicePixelRatio||1;ctx.setTransform(1,0,0,1,0,0);ctx.cl
   let h=`Ölçek: <b>${ppm.toFixed(2)} px/m</b> &nbsp;`;
   if(lines.length)h+=`| Çizgi: <b>${lines.length}</b> adet, toplam <b>${lines.reduce((a,l)=>a+lenPx(l)/ppm,0).toFixed(1)} m</b> &nbsp;`;
   if(lines[sel]&&tool==='ruler')h+=`| Seçili: <b>${(lenPx(lines[sel])/ppm).toFixed(1)} m</b>, <b>${(((angOf(lines[sel])*180/Math.PI)%360+360)%360).toFixed(1)}°</b> &nbsp;`;
-  areas.forEach(a=>h+=`| <b>ARSA: ${a.toFixed(1)} m²</b> (${(a/1000).toFixed(3)} dönüm = ${(a/100).toFixed(2)} ar) &nbsp;`);
+  if(areas.length===1)h+=`| <b>ALAN: ${areas[0].toFixed(1)} m²</b> (${(areas[0]/1000).toFixed(3)} dönüm = ${(areas[0]/100).toFixed(2)} ar) &nbsp;`;
+  else if(areas.length>1){const T=areas.reduce((x,y)=>x+y,0);h+=`| Bölgeler: <b>${areas.map(a=>a.toFixed(1)).join(' + ')}</b> = <b>${T.toFixed(1)} m²</b> (${(T/1000).toFixed(3)} dönüm) &nbsp;`}
   if(closed)h+=`| <b>ALAN: ${area.toFixed(1)} m²</b> (${(area/1000).toFixed(3)} dönüm) &nbsp;`;
   if(!(tool==='cal'&&cal.length))info(h)}
 resize();setTool('pan');
