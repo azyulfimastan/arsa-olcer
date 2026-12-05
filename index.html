@@ -29,6 +29,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
   <label>açı <input type="number" id="ang" value="0" step="1">°</label>
   <label>kalınlık <select id="lw"><option value="1">1 (çok ince)</option><option value="2" selected>2 (ince)</option><option value="3">3 (orta)</option><option value="4.5">4 (kalın)</option><option value="7">5 (çok kalın)</option></select></label>
   <button id="bStamp">➕ Yeni çizgi (Enter)</button>
+  <button data-t="cut">✂ Evi kes (kopyala)</button>
+  <button data-t="piece">🏠 Parçayı taşı/döndür</button>
+  <label>saydamlık <input type="range" id="op" min="20" max="100" value="85" style="width:80px;padding:0"></label>
   <button data-t="poly">Alan (elle köşe)</button>
   <button id="bUndo">↩ Geri (Ctrl+Z)</button>
   <button id="bClear">🗑 Temizle</button>
@@ -40,6 +43,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor
 const $=id=>document.getElementById(id), cv=$('cv'), ctx=cv.getContext('2d'), wrap=$('wrap');
 let img=null, V={s:1,x:0,y:0}, tool='pan', ppm=0;
 let cal=[], poly=[], closed=false, lines=[], sel=-1, drag=null, mouse=null;
+let pieces=[], selP=-1, bank={}, cutPts=[];
 const hyp=Math.hypot, SN=16, EPS=0.3, SIGN=1, LW=()=>parseFloat($('lw').value)||2;
 try{const v=localStorage.getItem('arsaLW');if(v)$('lw').value=v}catch(e){}
 $('lw').onchange=()=>{try{localStorage.setItem('arsaLW',$('lw').value)}catch(e){}draw()};
@@ -48,11 +52,25 @@ function resize(){const d=devicePixelRatio||1;cv.width=wrap.clientWidth*d;cv.hei
 addEventListener('resize',resize);
 
 let hist=[],redoS=[];
-const snap=()=>JSON.stringify({lines,sel,poly,closed});
+const snap=()=>JSON.stringify({lines,sel,poly,closed,pieces,selP});
 function pushHist(){hist.push(snap());if(hist.length>100)hist.shift();redoS=[]}
-function restore(j){const o=JSON.parse(j);lines=o.lines;sel=Math.min(o.sel,lines.length-1);poly=o.poly;closed=o.closed;syncUI();draw()}
-function undo(){if(tool==='cal'&&cal.length){cal.pop();draw();return}if(!hist.length){info('Geri alınacak adım yok.');return}redoS.push(snap());restore(hist.pop())}
+function restore(j){const o=JSON.parse(j);lines=o.lines;sel=Math.min(o.sel,lines.length-1);poly=o.poly;closed=o.closed;pieces=o.pieces||[];selP=Math.min(o.selP===undefined?-1:o.selP,pieces.length-1);syncUI();draw()}
+function undo(){if(tool==='cal'&&cal.length){cal.pop();draw();return}if(tool==='cut'&&cutPts.length){cutPts.pop();draw();return}if(!hist.length){info('Geri alınacak adım yok.');return}redoS.push(snap());restore(hist.pop())}
 function redo(){if(!redoS.length)return;hist.push(snap());restore(redoS.pop())}
+function toLocal(pc,p){const c=Math.cos(pc.rot),s=Math.sin(pc.rot),dx=p.x-pc.cx,dy=p.y-pc.cy;return{x:(dx*c+dy*s)/pc.sc,y:(-dx*s+dy*c)/pc.sc}}
+function toWorld(pc,x,y){const c=Math.cos(pc.rot),s=Math.sin(pc.rot);return{x:pc.cx+(x*c-y*s)*pc.sc,y:pc.cy+(x*s+y*c)*pc.sc}}
+function pHandles(pc){const c=Math.cos(pc.rot),s=Math.sin(pc.rot),top=toWorld(pc,0,-pc.h/2),o=28/V.s;
+  return{top,rot:{x:top.x+s*o,y:top.y-c*o},scl:toWorld(pc,pc.w/2,pc.h/2)}}
+function pieceHit(pc,p){const q=toLocal(pc,p);if(Math.abs(q.x)>pc.w/2||Math.abs(q.y)>pc.h/2)return false;
+  const k=bank[pc.id];try{return k.getContext('2d').getImageData(Math.min(Math.floor(q.x+pc.w/2),k.width-1),Math.min(Math.floor(q.y+pc.h/2),k.height-1),1,1).data[3]>10}catch(e){return true}}
+function finishCut(){if(cutPts.length<3||!img)return;pushHist();
+  const xs=cutPts.map(p=>p.x),ys=cutPts.map(p=>p.y),x0=Math.floor(Math.min(...xs)),y0=Math.floor(Math.min(...ys)),x1=Math.ceil(Math.max(...xs)),y1=Math.ceil(Math.max(...ys));
+  const w=Math.max(2,x1-x0),h=Math.max(2,y1-y0),k=document.createElement('canvas');k.width=w;k.height=h;const g=k.getContext('2d');
+  g.beginPath();cutPts.forEach((p,i)=>i?g.lineTo(p.x-x0,p.y-y0):g.moveTo(p.x-x0,p.y-y0));g.closePath();g.clip();g.drawImage(img,-x0,-y0);
+  const id='p'+Date.now()+Math.floor(Math.random()*1000);bank[id]=k;
+  pieces.push({id,w,h,cx:x0+w/2,cy:y0+h/2,rot:0,sc:1,op:parseFloat($('op').value)/100});selP=pieces.length-1;cutPts=[];setTool('piece');
+  info('Parça kesildi ✔ Sürükleyip arsana koy. Üstteki daireden döndür, köşedeki daireden büyüt/küçült.')}
+$('op').oninput=()=>{const pc=pieces[selP];if(pc){pc.op=parseFloat($('op').value)/100;draw()}};
 function centerPt(){return{x:(wrap.clientWidth/2-V.x)/V.s,y:(wrap.clientHeight/2-V.y)/V.s}}
 const lenPx=l=>hyp(l.x2-l.x1,l.y2-l.y1), angOf=l=>Math.atan2(l.y2-l.y1,l.x2-l.x1);
 function syncUI(){const l=lines[sel];if(!l||!ppm)return;$('rulM').value=(lenPx(l)/ppm).toFixed(2);$('ang').value=Math.round(((angOf(l)*180/Math.PI)%360+360)%360*10)/10}
@@ -64,11 +82,13 @@ function addLine(){if(!ppm)return;pushHist();const L=(parseFloat($('rulM').value
 function setTool(t){tool=t;document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
   if(t==='ruler'&&!lines.length&&ppm)addLine();
   if(t==='cal')cal=[];
-  cv.style.cursor=t==='pan'?'grab':'crosshair';draw()}
+  if(t==='cut'){cutPts=[];info('Evin köşelerine sırayla tıkla. İlk (kırmızı) noktaya tıklayınca ya da Enter ile keser (orijinal bozulmaz, kopyası çıkar).')}
+  if(t==='piece'&&!pieces.length)info('Önce “✂ Evi kes” ile bir parça kes.');
+  cv.style.cursor=t==='pan'?'grab':t==='piece'?'move':'crosshair';draw()}
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>setTool(b.dataset.t));
 
 function loadImg(src){const i=new Image();i.onload=()=>{img=i;$('hint').style.display='none';
-  cal=[];poly=[];closed=false;lines=[];sel=-1;ppm=0;hist=[];redoS=[];
+  cal=[];poly=[];closed=false;lines=[];sel=-1;ppm=0;hist=[];redoS=[];pieces=[];selP=-1;bank={};cutPts=[];
   const w=wrap.clientWidth,h=wrap.clientHeight;V.s=Math.min(w/i.width,h/i.height);V.x=(w-i.width*V.s)/2;V.y=(h-i.height*V.s)/2;
   if(autoCal())return;setTool('cal');info('Otomatik bulamadım. Ölçek: haritadaki ölçek çubuğunun SOL ucuna, sonra SAĞ ucuna tıkla.')};i.src=src}
 $('bOpen').onclick=()=>$('file').click();
@@ -119,6 +139,12 @@ cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);const p=
   drag={sx:e.clientX,sy:e.clientY,moved:false,p0:p,vx:V.x,vy:V.y,mode:null};
   if(!img)return;
   if(e.button!==0||tool==='pan')drag.mode='pan';
+  else if(tool==='piece'){const pc=pieces[selP];let done=false;
+    if(pc){const H=pHandles(pc),th=22/V.s;
+      if(hyp(p.x-H.rot.x,p.y-H.rot.y)<th){drag.mode='prot';done=true}
+      else if(hyp(p.x-H.scl.x,p.y-H.scl.y)<th){drag.mode='psc';done=true}}
+    if(!done){let f=-1;for(let i=pieces.length-1;i>=0;i--)if(pieceHit(pieces[i],p)){f=i;break}
+      if(f>=0){selP=f;$('op').value=Math.round(pieces[f].op*100);drag.mode='pmove';drag.dx=pieces[f].cx-p.x;drag.dy=pieces[f].cy-p.y}else drag.mode='pan'}}
   else if(tool==='ruler'&&ppm){const h=hit(p);
     if(h){sel=h.i;syncUI();
       if(h.end){drag.mode='end';drag.g=group(h.i,h.end,!e.shiftKey)}
@@ -126,8 +152,11 @@ cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);const p=
     else drag.mode='pan'}
 });
 cv.addEventListener('pointermove',e=>{const p=pt(e);mouse=p;
-  if(drag){const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;if(hyp(dx,dy)>4){drag.moved=true;if(!drag.hist&&(drag.mode==='end'||drag.mode==='move')){pushHist();drag.hist=true}}
+  if(drag){const dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;if(hyp(dx,dy)>4){drag.moved=true;if(!drag.hist&&(drag.mode==='end'||drag.mode==='move'||drag.mode==='pmove'||drag.mode==='prot'||drag.mode==='psc')){pushHist();drag.hist=true}}
     if(drag.mode==='pan'){V.x=drag.vx+dx;V.y=drag.vy+dy}
+    else if(drag.mode==='pmove'){const pc=pieces[selP];pc.cx=p.x+drag.dx;pc.cy=p.y+drag.dy}
+    else if(drag.mode==='prot'){const pc=pieces[selP];let r=Math.atan2(p.y-pc.cy,p.x-pc.cx)+Math.PI/2;if(e.shiftKey)r=Math.round(r/(Math.PI/12))*Math.PI/12;pc.rot=r}
+    else if(drag.mode==='psc'){const pc=pieces[selP];pc.sc=Math.min(10,Math.max(0.1,hyp(p.x-pc.cx,p.y-pc.cy)/hyp(pc.w/2,pc.h/2)))}
     else if(drag.mode==='end'){const g=drag.g,q=snapPt(p,(j,e2)=>g.some(k=>k[0]===j&&k[1]===e2),j=>g.some(k=>k[0]===j));g.forEach(k=>setEnd(k[0],k[1],q));syncUI()}
     else if(drag.mode==='move'){const o=drag.o,mx=p.x-drag.p0.x,my=p.y-drag.p0.y,i=drag.i,skip=j=>j===i;
       let a1={x:o.x1+mx,y:o.y1+my},a2={x:o.x2+mx,y:o.y2+my};
@@ -145,6 +174,7 @@ function click(p){
     if(cal.length===2){const d=hyp(cal[1].x-cal[0].x,cal[1].y-cal[0].y),m=parseFloat($('calM').value)||20;
       if(d<2){cal=[];return}ppm=d/m;lines=[];sel=-1;setTool('ruler');info('Ölçek hazır ✔')}
     else info('Şimdi çubuğun SAĞ ucuna tıkla.')}
+  else if(tool==='cut'){if(cutPts.length>=3&&hyp(p.x-cutPts[0].x,p.y-cutPts[0].y)<14/V.s){finishCut();return}cutPts.push(p)}
   else if(tool==='poly'){
     pushHist();
     if(closed){poly=[];closed=false}
@@ -156,10 +186,15 @@ $('ang').oninput=()=>{const l=lines[sel];if(l){inpHist();const L=lenPx(l),a=(par
 $('rulM').oninput=()=>{const l=lines[sel];if(l&&ppm){inpHist();const L=Math.max((parseFloat($('rulM').value)||1)*ppm,3),a=angOf(l);l.x2=l.x1+L*Math.cos(a);l.y2=l.y1+L*Math.sin(a);draw()}};
 $('bStamp').onclick=addLine;
 $('bUndo').onclick=undo;
-$('bClear').onclick=()=>{pushHist();poly=[];closed=false;lines=[];sel=-1;cal=[];draw()};
+$('bClear').onclick=()=>{pushHist();poly=[];closed=false;lines=[];sel=-1;cal=[];pieces=[];selP=-1;cutPts=[];draw()};
 addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();e.shiftKey?redo():undo();return}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='y'){e.preventDefault();redo();return}
+  if(tool==='cut'){if(e.key==='Enter'){finishCut();return}if(e.key==='Escape'){cutPts=[];draw();return}}
+  if(tool==='piece'&&pieces[selP]){const pc=pieces[selP];
+    if(e.key==='Delete'||e.key==='Backspace'){pushHist();pieces.splice(selP,1);selP=pieces.length-1;draw();return}
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight'){inpHist();pc.rot+=(e.key==='ArrowRight'?1:-1)*Math.PI/180*(e.shiftKey?5:1);draw();return}
+    if(e.key==='Enter')return}
   if(e.key==='Enter')addLine();
   else if((e.key==='Delete'||e.key==='Backspace')&&lines[sel]){pushHist();lines.splice(sel,1);sel=lines.length-1;syncUI();draw()}
   else if(lines[sel]&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){const l=lines[sel],L=lenPx(l),a=angOf(l)+(e.key==='ArrowRight'?1:-1)*Math.PI/180*(e.shiftKey?5:1);l.x2=l.x1+L*Math.cos(a);l.y2=l.y1+L*Math.sin(a);syncUI();draw()}});
@@ -201,6 +236,11 @@ function drawAngle(n,u,v,reflex){
 function draw(){const d=devicePixelRatio||1;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);
   if(!img)return;
   ctx.setTransform(d*V.s,0,0,d*V.s,d*V.x,d*V.y);ctx.imageSmoothingEnabled=V.s<3;ctx.drawImage(img,0,0);
+  pieces.forEach((pc,i)=>{ctx.save();ctx.globalAlpha=pc.op;ctx.translate(pc.cx,pc.cy);ctx.rotate(pc.rot);ctx.scale(pc.sc,pc.sc);ctx.drawImage(bank[pc.id],-pc.w/2,-pc.h/2);ctx.restore();
+    if(i===selP&&tool==='piece'){const c=[[-1,-1],[1,-1],[1,1],[-1,1]].map(q=>toWorld(pc,q[0]*pc.w/2,q[1]*pc.h/2));
+      ctx.setLineDash([6/V.s,4/V.s]);ctx.strokeStyle='#fff';ctx.lineWidth=1.5/V.s;ctx.beginPath();c.forEach((q,k)=>k?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));ctx.closePath();ctx.stroke();ctx.setLineDash([]);
+      const H=pHandles(pc);ctx.strokeStyle='#fff';ctx.beginPath();ctx.moveTo(H.top.x,H.top.y);ctx.lineTo(H.rot.x,H.rot.y);ctx.stroke();
+      dot(H.rot,'#ff4081',7);dot(H.scl,'#40c4ff',7)}});
   const lw=2/V.s;
   if(cal.length){ctx.strokeStyle='#00e5ff';ctx.lineWidth=lw;ctx.beginPath();ctx.moveTo(cal[0].x,cal[0].y);
     const e=cal[1]||mouse;if(e&&tool==='cal')ctx.lineTo(e.x,e.y);ctx.stroke();cal.forEach(p=>dot(p,'#00e5ff'))}
@@ -231,14 +271,18 @@ function draw(){const d=devicePixelRatio||1;ctx.setTransform(1,0,0,1,0,0);ctx.cl
     for(let i=0;i<ec;i++){const a=poly[i],b=poly[(i+1)%n],l=hyp(b.x-a.x,b.y-a.y);if(ppm)txt((l/ppm).toFixed(1)+' m',(a.x+b.x)/2+6/V.s,(a.y+b.y)/2-6/V.s,'#ccff90')}
     poly.forEach((p,i)=>dot(p,i===0?'#ff1744':'#76ff03'));
     if(closed&&ppm){for(let i=0;i<n;i++){const a=poly[i],b=poly[(i+1)%n];area+=a.x*b.y-b.x*a.y}area=Math.abs(area)/2/(ppm*ppm)}}
+  if(tool==='cut'&&cutPts.length){ctx.strokeStyle='#ff9100';ctx.lineWidth=2/V.s;ctx.beginPath();cutPts.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));if(mouse)ctx.lineTo(mouse.x,mouse.y);ctx.stroke();cutPts.forEach((p,i)=>dot(p,i?'#ff9100':'#ff1744',5))}
   // bilgi
   if(!ppm)return;
   let h=`Ölçek: <b>${ppm.toFixed(2)} px/m</b> &nbsp;`;
   if(lines.length)h+=`| Çizgi: <b>${lines.length}</b> adet, toplam <b>${lines.reduce((a,l)=>a+lenPx(l)/ppm,0).toFixed(1)} m</b> &nbsp;`;
+  if(tool==='piece'&&pieces[selP]){const pc=pieces[selP];h+=`| Parça: <b>${(pc.w*pc.sc/ppm).toFixed(1)} × ${(pc.h*pc.sc/ppm).toFixed(1)} m</b>, açı <b>${(((pc.rot*180/Math.PI)%360+360)%360).toFixed(0)}°</b>, ölçek <b>${pc.sc.toFixed(2)}×</b> &nbsp;`}
   if(lines[sel]&&tool==='ruler')h+=`| Seçili: <b>${(lenPx(lines[sel])/ppm).toFixed(1)} m</b>, <b>${(((angOf(lines[sel])*180/Math.PI)%360+360)%360).toFixed(1)}°</b> &nbsp;`;
   if(areas.length===1)h+=`| <b>ALAN: ${areas[0].toFixed(1)} m²</b> (${(areas[0]/1000).toFixed(3)} dönüm = ${(areas[0]/100).toFixed(2)} ar) &nbsp;`;
   else if(areas.length>1){const T=areas.reduce((x,y)=>x+y,0);h+=`| Bölgeler: <b>${areas.map(a=>a.toFixed(1)).join(' + ')}</b> = <b>${T.toFixed(1)} m²</b> (${(T/1000).toFixed(3)} dönüm) &nbsp;`}
   if(closed)h+=`| <b>ALAN: ${area.toFixed(1)} m²</b> (${(area/1000).toFixed(3)} dönüm) &nbsp;`;
+  if(tool==='cut')h+='| ✂ Evin köşelerine tıkla; ilk (kırmızı) noktaya tıkla ya da Enter ile kes. Orijinal bozulmaz.';
+  if(tool==='piece'&&!pieces.length)h+='| Önce “✂ Evi kes” ile parça kes.';
   if(!(tool==='cal'&&cal.length))info(h)}
 resize();setTool('pan');
 </script></body></html>
