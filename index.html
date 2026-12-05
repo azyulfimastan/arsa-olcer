@@ -173,8 +173,8 @@ function draw(){const d=devicePixelRatio||1;ctx.setTransform(1,0,0,1,0,0);ctx.cl
     const e=cal[1]||mouse;if(e&&tool==='cal')ctx.lineTo(e.x,e.y);ctx.stroke();cal.forEach(p=>dot(p,'#00e5ff'))}
   // çizgiler (hepsi aynı renk)
   lines.forEach((l,i)=>{ctx.strokeStyle='rgba(255,235,59,.92)';ctx.lineWidth=LW()/V.s;ctx.beginPath();ctx.moveTo(l.x1,l.y1);ctx.lineTo(l.x2,l.y2);ctx.stroke();
-    if(i===sel&&ppm){const m=lenPx(l)/ppm,c=Math.cos(angOf(l)),s2=Math.sin(angOf(l));ctx.lineWidth=1.5/V.s;ctx.strokeStyle='#000';
-      if(m<=60)for(let k=0;k<=m;k++){const q=k*ppm,tx=l.x1+q*c,ty=l.y1+q*s2;ctx.beginPath();ctx.moveTo(tx-s2*7/V.s,ty+c*7/V.s);ctx.lineTo(tx+s2*7/V.s,ty-c*7/V.s);ctx.stroke()}}
+    if(i===sel&&ppm){const m=lenPx(l)/ppm,c=Math.cos(angOf(l)),s2=Math.sin(angOf(l));ctx.lineWidth=0.5/V.s;ctx.strokeStyle='#000';
+      if(m<=60)for(let k=0;k<=m;k++){const q=k*ppm,tx=l.x1+q*c,ty=l.y1+q*s2;ctx.beginPath();ctx.moveTo(tx-s2*2.4/V.s,ty+c*2.4/V.s);ctx.lineTo(tx+s2*2.4/V.s,ty-c*2.4/V.s);ctx.stroke()}}
     if(ppm)txt((lenPx(l)/ppm).toFixed(1)+' m',(l.x1+l.x2)/2-Math.sin(angOf(l))*16/V.s,(l.y1+l.y2)/2+Math.cos(angOf(l))*16/V.s,'#ffee58')});
   lines.forEach(l=>{dot({x:l.x1,y:l.y1},'#fff',5);dot({x:l.x2,y:l.y2},'#fff',5)});
   // açılar + çokgen alanı
