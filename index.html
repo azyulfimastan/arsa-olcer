@@ -102,18 +102,23 @@ addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer.files[0];if(f&&f.type.startsWith('image/'))loadImg(URL.createObjectURL(f))});
 
 function autoCal(){if(!img)return false;
-  const W=img.width,H=img.height,x0=Math.floor(W*0.6),y0=Math.floor(H*0.9),w=W-x0,h=H-y0;
+  const W=img.width,H=img.height,x0=Math.floor(W*0.5),y0=Math.floor(H*0.88),w=W-x0,h=H-y0;
   const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');g.drawImage(img,x0,y0,w,h,0,0,w,h);
-  const d=g.getImageData(0,0,w,h).data;let best={len:0,x:0,y:0};
-  for(let y=0;y<h;y++){let run=0,st=0;for(let x=0;x<=w;x++){const i=(y*w+x)*4;
-    const on=x<w&&d[i]>215&&d[i+1]>215&&d[i+2]>215;
-    if(on){if(!run)st=x;run++}else{if(run>best.len&&run<w*0.4){const mid=st+(run>>1),br=yy=>{if(yy<0||yy>=h)return false;const j=(yy*w+mid)*4;return d[j]>215&&d[j+1]>215&&d[j+2]>215};
-      if(!br(y-6)&&!br(y+6)&&!br(y-8)&&!br(y+8))best={len:run,x:st,y}}run=0}}}
+  const d=g.getImageData(0,0,w,h).data,T=200;
+  const bright=(x,y)=>{if(x<0||y<0||x>=w||y>=h)return false;const j=(y*w+x)*4;return d[j]>T&&d[j+1]>T&&d[j+2]>T};
+  const tick=(x,y)=>{for(let dx=-1;dx<=3;dx++)for(let dy=3;dy<=7;dy++)if(bright(x+dx,y-dy))return true;return false};
+  function scan(needTick){let best={len:0,x:0,y:0};
+    for(let y=0;y<h;y++){let run=0,st=0;for(let x=0;x<=w;x++){
+      if(x<w&&bright(x,y)){if(!run)st=x;run++}
+      else{if(run>best.len&&run<w*0.4){const mid=st+(run>>1);
+        if(!bright(mid,y-6)&&!bright(mid,y+6)&&!bright(mid,y-8)&&!bright(mid,y+8)&&(!needTick||(tick(st,y)&&tick(st+run-3,y))))best={len:run,x:st,y}}run=0}}}
+    return best}
+  let best=scan(true),strict=true;if(best.len<25){best=scan(false);strict=false}
   if(best.len<25)return false;
   const m=parseFloat($('calM').value)||20;
   cal=[{x:x0+best.x,y:y0+best.y},{x:x0+best.x+best.len,y:y0+best.y}];ppm=best.len/m;lines=[];sel=-1;
   setTool('ruler');
-  info('Ölçek otomatik bulundu ✔ ('+best.len+' px = '+m+' m, mavi çizgi). Mavi çizgi ölçek çubuğuna oturmadıysa “1) Ölçek (elle)” kullan.');return true}
+  info('Ölçek otomatik bulundu ✔ ('+best.len+' px = '+m+' m). <b>Mavi çizgi haritadaki ölçek çubuğunun tam üstüne oturmalı</b>; oturmadıysa “1) Ölçek (elle)” ile iki uca tıkla.'+(strict?'':' (Uç çentikleri bulunamadı, tahmin.)'));return true}
 $('bAuto').onclick=()=>{if(!autoCal())info('Ölçek çubuğunu bulamadım — “1) Ölçek (elle)” ile iki uca tıkla.')};
 
 function pt(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left-V.x)/V.s,y:(e.clientY-r.top-V.y)/V.s}}
@@ -249,7 +254,7 @@ function draw(){const d=devicePixelRatio||1;ctx.setTransform(1,0,0,1,0,0);ctx.cl
       dot(H.rot,'#ff4081',7);dot(H.scl,'#40c4ff',7)}});
   const lw=2/V.s;
   if(cal.length){ctx.strokeStyle='#00e5ff';ctx.lineWidth=lw;ctx.beginPath();ctx.moveTo(cal[0].x,cal[0].y);
-    const e=cal[1]||mouse;if(e&&tool==='cal')ctx.lineTo(e.x,e.y);ctx.stroke();cal.forEach(p=>dot(p,'#00e5ff'))}
+    const e=cal[1]||mouse;if(e&&tool==='cal')ctx.lineTo(e.x,e.y);ctx.stroke();cal.forEach(p=>dot(p,'#00e5ff'));if(cal.length===2&&ppm){ctx.textAlign='center';txt('ölçek: '+(parseFloat($('calM').value)||20)+' m',(cal[0].x+cal[1].x)/2,cal[0].y-10/V.s,'#80deea');ctx.textAlign='start'}}
   // çizgiler (hepsi aynı renk)
   lines.forEach((l,i)=>{ctx.strokeStyle='rgba(255,235,59,.92)';ctx.lineWidth=LW()/V.s;ctx.beginPath();ctx.moveTo(l.x1,l.y1);ctx.lineTo(l.x2,l.y2);ctx.stroke();
     if(i===sel&&ppm){const m=lenPx(l)/ppm,c=Math.cos(angOf(l)),s2=Math.sin(angOf(l));ctx.lineWidth=0.5/V.s;ctx.strokeStyle='#000';
